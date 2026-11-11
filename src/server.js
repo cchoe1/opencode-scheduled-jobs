@@ -198,32 +198,43 @@ function mutate(fn) {
 
 // ---- run logs ----
 
-async function readLog(jobId) {
+async function readLogData(jobId) {
   const path = logFile(config.stateDir, jobId)
   let st
   try {
     st = await stat(path)
   } catch {
     shared.cache.delete(path)
-    return []
+    return { runs: [], events: [] }
   }
   const hit = shared.cache.get(path)
-  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.runs
-  const runs = (await readJson(path, { runs: [] }).catch(() => ({ runs: [] }))).runs ?? []
-  shared.cache.set(path, { mtimeMs: st.mtimeMs, size: st.size, runs })
-  return runs
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.events) return hit
+  const data = await readJson(path, {}).catch(() => ({}))
+  const entry = { mtimeMs: st.mtimeMs, size: st.size, runs: data.runs ?? [], events: data.events ?? [] }
+  shared.cache.set(path, entry)
+  return entry
 }
+const readLog = async (jobId) => (await readLogData(jobId)).runs
 
+/** `fn(runs, events)` edits both arrays in place; runs are newest first, events oldest first. */
 function mutateLog(jobId, fn) {
   return locked(async () => {
     const path = logFile(config.stateDir, jobId)
-    const runs = (await readJson(path, { runs: [] }).catch(() => ({ runs: [] }))).runs ?? []
-    const result = await fn(runs)
+    const data = await readJson(path, {}).catch(() => ({}))
+    const runs = data.runs ?? []
+    const events = data.events ?? []
+    const result = await fn(runs, events)
     if (result === SKIP) return undefined
-    await writeJson(path, { version: 1, runs: runs.slice(0, config.history) })
+    await writeJson(path, { version: 1, runs: runs.slice(0, config.history), events: capEvents(events) })
     shared.cache.delete(path)
     return result
   })
+}
+// The "created" entry is always kept; edits are capped like runs.
+function capEvents(events) {
+  const created = events.filter((e) => e.kind === "created").slice(0, 1)
+  const edits = events.filter((e) => e.kind !== "created").slice(-config.history)
+  return [...created, ...edits]
 }
 const SKIP = Symbol("skip")
 
@@ -240,6 +251,48 @@ const patchRun = (jobId, runId, patch, { onlyRunning = true } = {}) =>
     Object.assign(run, patch)
     return { ...run }
   })
+
+/** Appends a job event, unless the job has been deleted meanwhile (its log is never recreated). */
+const addEvent = (event) =>
+  mutateLog(event.jobId, async (_runs, events) => {
+    if (!(await readStore()).jobs.some((j) => j.id === event.jobId)) return SKIP
+    events.push(event)
+  })
+
+const notifyText = (n) =>
+  n.enabled ? [n.onStart && "on start", n.onFinish && "on finish", n.onFinish && n.showResult && "with result"].filter(Boolean).join(", ") || "on" : "off"
+
+/** The parameters a job was created with, for its log. */
+const snapshot = (job) => ({
+  name: job.name,
+  prompt: job.prompt,
+  directory: job.directory,
+  ...(job.agent ? { agent: job.agent } : {}),
+  ...(job.model ? { model: job.model } : {}),
+  enabled: job.enabled,
+  schedule: job.schedule,
+  description: Schedule.describe(job.schedule),
+  notify: job.notify,
+})
+
+/** What an edit changed, as display text; empty when nothing did. */
+function changes(before, after) {
+  const out = []
+  const add = (field, from, to) => {
+    if (from !== to) out.push({ field, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) })
+  }
+  add("name", before.name, after.name)
+  add("enabled", before.enabled === false ? "Paused" : "Active", after.enabled === false ? "Paused" : "Active")
+  if (!sameJson(Schedule.normalize(before.schedule), after.schedule)) {
+    out.push({ field: "schedule", from: Schedule.describe(Schedule.normalize(before.schedule)), to: Schedule.describe(after.schedule) })
+  }
+  add("prompt", before.prompt, after.prompt)
+  add("directory", before.directory, after.directory)
+  add("agent", before.agent, after.agent)
+  add("model", before.model, after.model)
+  add("notify", notifyText(cleanNotify(before.notify)), notifyText(after.notify))
+  return out
+}
 
 const summary = (r) => ({ id: r.id, startedAt: r.startedAt, finishedAt: r.finishedAt, status: r.status, sessionID: r.sessionID, error: r.error })
 
@@ -333,14 +386,21 @@ function build(input, existing, defaultDirectory, now) {
 
 async function saveJob(input, defaultDirectory) {
   if (!input || typeof input !== "object") throw invalid("job is missing")
-  const job = await mutate((jobs) => {
+  const { job, before } = await mutate((jobs) => {
     const i = input.id ? jobs.findIndex((j) => j.id === input.id) : -1
     if (input.id && i < 0) throw invalid(`no job with id ${input.id}`)
-    const job = build(input, i >= 0 ? jobs[i] : undefined, defaultDirectory, Date.now())
+    const before = i >= 0 ? jobs[i] : undefined
+    const job = build(input, before, defaultDirectory, Date.now())
     if (i >= 0) jobs[i] = job
     else jobs.push(job)
-    return job
+    return { job, before }
   })
+  const base = { id: randomUUID().slice(0, 8), jobId: job.id, at: job.updatedAt }
+  if (!before) await addEvent({ ...base, kind: "created", job: snapshot(job) })
+  else {
+    const diff = changes(before, job)
+    if (diff.length) await addEvent({ ...base, kind: "edited", changes: diff })
+  }
   shared.statuses.set(job.id, derive(job, Date.now()).status)
   emit("changed", { id: job.id })
   return present(job)
@@ -1009,7 +1069,16 @@ export default {
       },
       preview: async (input) => json(previewOutput(input.schedule, input.count)),
       occurrences: async (input) => json(await occurrencesOutput(Number(input.from), Number(input.to))),
-      logs: async (input) => json({ runs: (await readLog(input.id)).slice(0, Math.max(1, Math.floor(Number(input.limit) || config.history))) }),
+      logs: async (input) => {
+        const { runs, events } = await readLogData(input.id)
+        const out = events.slice()
+        if (!out.some((e) => e.kind === "created")) {
+          // Jobs made before creation was logged: date only, the initial parameters weren't recorded.
+          const job = (await load()).find((j) => j.id === input.id)
+          if (job) out.unshift({ id: `created-${job.id}`, jobId: job.id, at: job.createdAt, kind: "created" })
+        }
+        return json({ runs: runs.slice(0, Math.max(1, Math.floor(Number(input.limit) || config.history))), events: out })
+      },
       result: async (input, c) => {
         try {
           const reply = await readReply(input.sessionID)
