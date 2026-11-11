@@ -151,7 +151,7 @@
 }
 
 /* ---- v2 ---- */
-.sched {
+.sched, .sched-logs, .sched-result {
   --sched-ok: #30a46c;
   --sched-bad-c: #e5484d;
   --sched-warn: #f5a524;
@@ -231,9 +231,41 @@
 .sched-st-paused { --c: color-mix(in srgb, currentColor 45%, transparent); }
 
 /* logs */
-.sched-logs, .sched-result { min-height: 80px; }
-.sched-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.sched-run { border: 1px solid var(--sched-line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+/* dialogs render outside .sched, so they get the shared variables here */
+.sched-logs, .sched-result {
+  min-height: 80px;
+  --sched-line: color-mix(in srgb, currentColor 14%, transparent);
+  --sched-soft: color-mix(in srgb, currentColor 5%, transparent);
+}
+/* the logs timeline: a rail on the left, one card per entry, a dot on the rail colored by kind */
+.sched-timeline {
+  list-style: none; margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 14px; position: relative;
+}
+.sched-timeline::before {
+  content: ""; position: absolute; left: 5px; top: 14px; bottom: 14px; width: 2px; border-radius: 1px; background: var(--sched-line);
+}
+.sched-entry {
+  position: relative; border: 1px solid var(--sched-line); border-left: 3px solid var(--c, var(--sched-line)); border-radius: 8px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--sched-soft);
+}
+.sched-entry::before {
+  content: ""; position: absolute; left: -21px; top: 13px; width: 10px; height: 10px; border-radius: 99px;
+  background: var(--c, currentColor);
+}
+.sched-entry-run { --c: var(--sched-info); }
+.sched-entry-created { --c: var(--sched-ok); }
+.sched-entry-edited { --c: var(--sched-warn); }
+.sched-entry-time { font-weight: 600; font-size: 12px; }
+.sched-ev { --c: inherit; }
+.sched-entry-created .sched-ev { --c: var(--sched-ok); }
+.sched-entry-edited .sched-ev { --c: var(--sched-warn); }
+.sched-text { white-space: pre-wrap; word-break: break-word; }
+.sched-wrap { word-break: break-word; }
+.sched-was { opacity: 0.6; text-decoration: line-through; }
+.sched-change-long .sched-was { text-decoration: none; }
+.sched-change-long { display: flex; flex-direction: column; gap: 4px; }
+.sched-change-long > div { padding: 4px 8px; border-radius: 6px; background: var(--sched-soft); }
+.sched-note { font-size: 12px; }
 .sched-run-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sched-run-grid { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 12px; }
 .sched-k { opacity: 0.6; }

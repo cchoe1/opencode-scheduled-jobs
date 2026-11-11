@@ -87,6 +87,21 @@ type Run = {
   error?: string
 }
 type RunSummary = Pick<Run, "id" | "startedAt" | "finishedAt" | "status" | "sessionID" | "error">
+
+// Changes to the job itself, in the same file under `events`, oldest first. The "created" entry is always kept;
+// edits are capped like runs. Saving a job without changing anything adds no entry.
+type JobEvent = {
+  id: string
+  jobId: string
+  at: number                   // ms
+  kind: "created" | "edited"
+  job?: {                      // created: the initial parameters; absent for jobs made before events were logged
+    name, prompt, directory, agent?, model?, enabled, schedule: Schedule, description: string, notify: Notify
+  }
+  changes?: { field: "name" | "enabled" | "schedule" | "prompt" | "directory" | "agent" | "model" | "notify"
+              from?: string; to?: string }[]   // edited: display text ("Active"/"Paused", schedule descriptions, ...);
+                                               // a missing side means not set
+}
 ```
 
 A run is `running` from session start until the session goes idle (`ctx.session.wait`), then the server reads the
@@ -103,7 +118,7 @@ again on startup.
 | `run` | `{ id }` | `{ run: Run }`, or error `failed` |
 | `preview` | `{ schedule: Schedule, count?: number }` | `{ ok: true, description, runs: number[] }` or `{ ok: false, error }` |
 | `occurrences` | `{ from: number, to: number }` | `{ items: { jobId, name, at, status: "scheduled" \| "paused" }[], runs: (RunSummary & { jobId, name })[] }`; at most 500 future items |
-| `logs` | `{ id, limit?: number }` | `{ runs: Run[] }` |
+| `logs` | `{ id, limit?: number }` | `{ runs: Run[], events: JobEvent[] }`: runs newest first (`limit` applies to them), events oldest first. A job with no logged "created" entry gets one synthesized from `createdAt`, without `job` |
 | `result` | `{ sessionID }` | `{ text: string }`, the session's final assistant reply, read on demand and never stored |
 | `presence` | `{}` | `{ ok: true }`; the desktop UI calls it every 30 s (see Notifications) |
 | `models` | `{}` | `{ models: { ref: "provider/model", provider, name, variants: string[] }[], default?: string }`: enabled chat models of the connected providers, sorted by provider then name; `default` is OpenCode's default model ref. Models the desktop app's model picker hides are left out (see Paths) |

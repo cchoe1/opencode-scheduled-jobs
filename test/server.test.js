@@ -467,6 +467,50 @@ await t("run log is newest first and capped by `history`", async () => {
   await d.teardown()
 })
 
+await t("logs: a created entry with the initial parameters, then each edit", async () => {
+  const e = await setup()
+  const a = await save(e, job({ name: "First", model: "anthropic/claude-x" }))
+  let { events } = await e.rpc.logs({ id: a.id })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, "created")
+  assert.equal(events[0].at, a.createdAt)
+  assert.equal(events[0].job.name, "First")
+  assert.equal(events[0].job.model, "anthropic/claude-x")
+  assert.equal(events[0].job.description, a.description)
+  await save(e, { id: a.id, name: "Second", model: "", enabled: false })
+  await save(e, { id: a.id, name: "Second" }) // no change, no entry
+  await save(e, { id: a.id, schedule: { repeat: "daily" } })
+  ;({ events } = await e.rpc.logs({ id: a.id }))
+  assert.deepEqual(events.map((x) => x.kind), ["created", "edited", "edited"])
+  assert.deepEqual(events[1].changes, [
+    { field: "name", from: "First", to: "Second" },
+    { field: "enabled", from: "Active", to: "Paused" },
+    { field: "model", from: "anthropic/claude-x" },
+  ])
+  assert.equal(events[2].changes[0].field, "schedule")
+  assert.match(events[2].changes[0].to, /^Every day/)
+  assert.ok(events[1].at <= events[2].at)
+  // A run doesn't drop the events.
+  const { run } = await e.rpc.run({ id: a.id })
+  e.finish(run.sessionID)
+  await shared.settled()
+  assert.equal((await e.rpc.logs({ id: a.id })).events.length, 3)
+  await e.teardown()
+})
+
+await t("logs: jobs from before events were logged get a created entry without parameters", async () => {
+  const e = await setup()
+  const a = await save(e, job())
+  const stored = await readJson(e.logPath(a.id))
+  await writeFile(e.logPath(a.id), JSON.stringify({ version: 1, runs: stored.runs }))
+  const { events } = await e.rpc.logs({ id: a.id })
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, "created")
+  assert.equal(events[0].at, a.createdAt)
+  assert.equal(events[0].job, undefined)
+  await e.teardown()
+})
+
 await t("deleting a job removes its log", async () => {
   const e = await setup()
   const a = await save(e, job())

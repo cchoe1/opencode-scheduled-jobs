@@ -1,6 +1,6 @@
 import type { Context } from "@opencode/plugin/gui"
 import { Scheduler } from "../rpc.js"
-import type { AgentsOutput, ListOutput, Job, ModelsOutput, Occurrences, Preview, Run, Schedule } from "./types.js"
+import type { AgentsOutput, JobEvent, ListOutput, Job, ModelsOutput, Occurrences, Preview, Run, Schedule } from "./types.js"
 
 export const message = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as any).message) : String(e))
 
@@ -26,7 +26,7 @@ export function makeRpc(ctx: Context, directory?: () => string | undefined) {
     run: (id: string) => client.run({ id }, opts()) as Promise<{ run: Run }>,
     preview: (schedule: Schedule, count = 5) => client.preview({ schedule, count }, opts()) as Promise<Preview>,
     occurrences: (from: number, to: number) => client.occurrences({ from, to }, opts()) as Promise<Occurrences>,
-    logs: (id: string, limit?: number) => client.logs({ id, limit }, opts()) as Promise<{ runs: Run[] }>,
+    logs: (id: string, limit?: number) => client.logs({ id, limit }, opts()) as Promise<{ runs: Run[]; events?: JobEvent[] }>,
     result: (sessionID: string) => client.result({ sessionID }, opts()) as Promise<{ text: string }>,
     presence: () => client.presence({}, opts()) as Promise<{ ok: true }>,
     models: () => client.models({}, opts()) as Promise<ModelsOutput>,

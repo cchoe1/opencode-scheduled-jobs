@@ -26,6 +26,28 @@ export type Run = RunSummary & {
   tokens?: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }
   cost?: number
 }
+export type JobSnapshot = {
+  name: string
+  prompt: string
+  directory: string
+  agent?: string
+  model?: string
+  enabled: boolean
+  schedule: Schedule
+  description: string
+  notify: Notify
+}
+export type JobChange = { field: string; from?: string; to?: string }
+export type JobEvent = {
+  id: string
+  jobId: string
+  at: number
+  kind: "created" | "edited"
+  /** created: the initial parameters (absent for jobs made before they were logged) */
+  job?: JobSnapshot
+  /** edited: what changed, as display text; a missing side means "not set" */
+  changes?: JobChange[]
+}
 export type Job = {
   id: string
   name: string
