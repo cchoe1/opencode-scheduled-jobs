@@ -19,6 +19,8 @@ continue.
   not stored.
 - **Agent tools:** ask the agent to *"schedule a job every weekday at 9 that summarizes open PRs"*. The tools are
   `schedule_job`, `list_scheduled_jobs`, `run_scheduled_job`, `scheduled_job_logs` and `remove_scheduled_job`.
+  A job created this way runs with the same agent and model as the session that created it, unless the agent names a
+  different `agent` (or `model`).
 
 ## Install
 

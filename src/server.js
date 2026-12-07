@@ -493,6 +493,27 @@ function modelRef(text) {
 
 const modelText = (m) => (m?.providerID && m?.id ? `${m.providerID}/${m.id}${m.variant ? `#${m.variant}` : ""}` : undefined)
 
+/**
+ * The agent and model of the session that is creating a job, used as its defaults. The tool context names the calling
+ * agent directly; the model (which can be overridden per session) comes from the session itself when it's readable.
+ */
+async function creatorDefaults(ctx, toolContext) {
+  const out = {}
+  if (!blank(toolContext?.agent)) out.agent = String(toolContext.agent)
+  const sessionID = toolContext?.sessionID
+  if (sessionID && typeof ctx?.session?.get === "function") {
+    try {
+      const info = unwrap(await ctx.session.get({ sessionID }))
+      if (!out.agent && !blank(info?.agent)) out.agent = String(info.agent)
+      const model = modelText(info?.model)
+      if (model) out.model = model
+    } catch (e) {
+      log(`couldn't read the creating session ${sessionID}: ${e?.message ?? e}`)
+    }
+  }
+  return out
+}
+
 function context() {
   return shared.contexts.values().next().value
 }
@@ -966,6 +987,7 @@ function tools(ctx) {
         '"weekly" (every week on start\'s weekday), "monthly" (the 1st of each month at start\'s time), or "cron" (advanced; give a 5-field `cron` expression such as "0 9 * * 1-5", evaluated in `timezone`; `start` may then be omitted and defaults to now). ' +
         "`end` (same format, optional) is the last moment a run may happen; it is ignored when repeat is none. " +
         "A job with no future run is shown as expired but stays in the list; update it with a new start/end to revive it. " +
+        "A new job runs with the same agent and model as the session that creates it unless you set `agent` (or `model`) explicitly. " +
         "Pass `id` to update an existing job: only the fields you give change (for schedule fields, the rest of the schedule is kept; pass an empty string to clear `end`, `agent` or `model`). " +
         "Set `notify` true to get an operating-system notification when a run starts and/or finishes (`notifyOnStart`, `notifyOnFinish`, `notifyShowResult` to include the final reply).",
       input: {
@@ -981,8 +1003,8 @@ function tools(ctx) {
           cron: { type: "string", description: 'For repeat "cron": a 5-field cron expression (minute hour day-of-month month day-of-week).' },
           end: { type: "string", description: 'No runs after this time ("YYYY-MM-DD HH:MM", in `timezone`). Empty string clears it.' },
           directory: { type: "string", description: "Project directory the session runs in. Defaults to the current project." },
-          agent: { type: "string", description: "Agent to use (e.g. build, plan). Defaults to the default agent." },
-          model: { type: "string", description: "provider/model, optionally #variant. Defaults to the default model." },
+          agent: { type: "string", description: "Agent to use (e.g. build, plan). Defaults to the agent of the session that creates the job." },
+          model: { type: "string", description: "provider/model, optionally #variant. Defaults to the creating session's model when `agent` is not given." },
           enabled: { type: "boolean", description: "False pauses the job." },
           notify: { type: "boolean", description: "Send an operating-system notification for this job's runs." },
           notifyOnStart: { type: "boolean", description: "Notify when a run starts." },
@@ -991,7 +1013,7 @@ function tools(ctx) {
           schedule: { type: "string", description: "Deprecated: a legacy schedule string (cron, @daily, every 30m, at YYYY-MM-DD HH:MM). Prefer start/repeat." },
         },
       },
-      async execute(input) {
+      async execute(input, toolContext) {
         const job = { ...input }
         for (const key of ["start", "timezone", "repeat", "interval", "cron", "end"]) delete job[key]
         delete job.notify
@@ -1015,6 +1037,13 @@ function tools(ctx) {
           }
         }
         if (!input.id && (job.schedule === undefined || !input.prompt)) throw new Error("a new job needs `prompt` and `start`")
+        if (!input.id) {
+          // "unless explicitly instructed otherwise": a new job keeps the creating session's agent and, when no other
+          // agent was chosen, its model too (a session can override the agent's model).
+          const creator = await creatorDefaults(ctx, toolContext)
+          if (input.agent === undefined && creator.agent) job.agent = creator.agent
+          if (input.agent === undefined && input.model === undefined && creator.model) job.model = creator.model
+        }
         let saved
         try {
           saved = await saveJob(job, here())

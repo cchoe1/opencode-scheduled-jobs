@@ -824,6 +824,53 @@ await t("agent tools", async () => {
   await e.teardown()
 })
 
+await t("schedule_job defaults to the creating session's agent and model", async () => {
+  const e = await setup()
+  const text = (r) => r.content
+  const session = (id) => {
+    const info = { id, agent: "qwen", model: { providerID: "local", id: "qwen-3.8", variant: "flash" }, messages: [] }
+    e.sessions.set(id, info)
+    return { sessionID: id, agent: info.agent }
+  }
+  const start = future()
+  try {
+    // No agent or model: both come from the session that created the job.
+    await e.tools.schedule_job.execute({ prompt: "a", start }, session("ses_creator"))
+    const inherited = (await e.rpc.list()).jobs[0]
+    assert.equal(inherited.agent, "qwen")
+    assert.equal(inherited.model, "local/qwen-3.8#flash")
+    assert.match(text(await e.tools.list_scheduled_jobs.execute({})), /agent: qwen; model: local\/qwen-3.8#flash/)
+
+    // An explicit agent is respected; its own model is left to the agent rather than inherited.
+    await e.tools.schedule_job.execute({ prompt: "b", start, agent: "plan" }, session("ses_creator"))
+    const ownAgent = (await e.rpc.list()).jobs[1]
+    assert.equal(ownAgent.agent, "plan")
+    assert.equal(ownAgent.model, undefined)
+
+    // An explicit model is respected; the agent is still inherited.
+    await e.tools.schedule_job.execute({ prompt: "c", start, model: "anthropic/claude-x" }, session("ses_creator"))
+    const ownModel = (await e.rpc.list()).jobs[2]
+    assert.equal(ownModel.agent, "qwen")
+    assert.equal(ownModel.model, "anthropic/claude-x")
+
+    // When the session can't be read, the tool context's agent is still used.
+    await e.tools.schedule_job.execute({ prompt: "d", start }, { sessionID: "gone", agent: "qwen" })
+    const fromContext = (await e.rpc.list()).jobs[3]
+    assert.equal(fromContext.agent, "qwen")
+    assert.equal(fromContext.model, undefined)
+
+    // Explicitly clearing the agent is not overridden; updating never re-applies the default.
+    await e.tools.schedule_job.execute({ prompt: "e", start, agent: "" }, session("ses_creator"))
+    const cleared = (await e.rpc.list()).jobs[4]
+    assert.equal(cleared.agent, undefined)
+    assert.equal(cleared.model, undefined)
+    await e.tools.schedule_job.execute({ id: inherited.id, name: "Renamed" }, session("ses_creator"))
+    assert.equal((await e.rpc.list()).jobs[0].agent, "qwen")
+  } finally {
+    await e.teardown()
+  }
+})
+
 await t("only one process leads", async () => {
   const e = await setup()
   await save(e, job({}, { start: past(5 * MIN), repeat: "minutes", interval: 1 }))
