@@ -132,6 +132,12 @@ again on startup.
 | `runStarted` | `{ run: Run, job: { id, name, notify } }` |
 | `runFinished` | `{ run: Run, job: { id, name, notify }, result?: string }`: `result` is the final reply truncated to 4000 characters, only when `notify.enabled && notify.onFinish && notify.showResult` |
 
+## Opening run sessions
+
+On every `runStarted`, whatever the job's notification settings, the desktop UI opens the run's session as a tab in
+the background (`ctx.tabs.open(session, { focus: false })`), so it shows in the app's list of open sessions without
+taking focus. This needs a desktop window open when the run starts.
+
 ## Notifications
 
 There are two delivery paths:

@@ -48,8 +48,11 @@ export function setupNotifications(ctx: Context) {
       "runStarted",
       (e) => {
         const d = payload(e)
-        if (!d || !d.job.notify?.enabled || !d.job.notify.onStart) return
-        if (!once(`start:${d.run.id}`)) return
+        if (!d || !once(`start:${d.run.id}`)) return
+        // List the run's session with the open sessions, in the background, so it's one click away.
+        const session = sessionRef(d.run)
+        if (session) ctx.tabs.open(session, { focus: false })
+        if (!d.job.notify?.enabled || !d.job.notify.onStart) return
         const title = `Scheduled job started: ${d.job.name}`
         if (document.hasFocus()) {
           ctx.toast.show({
@@ -57,7 +60,6 @@ export function setupNotifications(ctx: Context) {
             actions: d.run.sessionID ? [{ label: "Open session", run: () => openSession(env, d.run.sessionID) }] : undefined,
           })
         } else {
-          const session = sessionRef(d.run)
           void ctx.attention.notify({ title, id: `${d.run.id}:start`, ...(session ? { session } : {}) })
         }
       },
