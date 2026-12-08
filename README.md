@@ -12,6 +12,8 @@ continue.
     Settings > Shortcuts), a side-panel tab, and a page under Settings.
   - **Layout:** a list (Scheduled and Expired sections) or a month calendar.
   - **Actions per job:** run now, edit, view logs, delete.
+  - **Run sessions open automatically:** when a run starts, its session is added to the open sessions on the left,
+    in the background, so you don't have to search for it.
 - **Notifications** when a run starts or finishes, optionally with the start of the reply. In the desktop app, "Show
   full result" opens the whole reply. Without the app, the plugin sends an operating-system notification
   (macOS, Windows, Linux).
